@@ -11,7 +11,8 @@ import android.widget.ImageView;
  * without waiting for them. Not in the app list; start it over ADB:
  *   adb shell am start -n com.mihir.tvhome/.ScenePreview --ei code 71 --ei season 0 --ef elev 20 --ef ha -30
  * code: WMO weather code; season: 0 winter, 1 spring, 2 summer, 3 autumn; elev: sun height, degrees;
- * ha: sun hour angle (negative before noon); moon: phase 0..1; seed: landscape.
+ * ha: sun hour angle (negative before noon); moon: phase 0..1; seed: landscape;
+ * view: 0 mountains, 1 lake, 2 coast, 3 fields, 4 forest.
  */
 public class ScenePreview extends Activity {
     @Override
@@ -20,7 +21,7 @@ public class ScenePreview extends Activity {
         Intent i = getIntent();
         int code = i.getIntExtra("code", 0), season = i.getIntExtra("season", Scene.SUMMER);
         int kind = Scene.kind(code);
-        Scene s = new Scene(kind, season, i.getBooleanExtra("snowy", season == Scene.WINTER || kind == Scene.SNOW),
+        Scene s = new Scene(i.getIntExtra("view", Scene.MOUNTAINS), kind, season, i.getBooleanExtra("snowy", season == Scene.WINTER || kind == Scene.SNOW),
                 i.getFloatExtra("elev", 20), i.getFloatExtra("ha", -30), i.getFloatExtra("noon", 40),
                 i.getFloatExtra("moon", 0.3f), i.getLongExtra("seed", 2026305));
         FrameLayout root = new FrameLayout(this);

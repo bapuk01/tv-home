@@ -22,8 +22,11 @@ import java.util.TimeZone;
 final class Scene {
     static final int CLEAR = 0, CLOUDS = 1, OVERCAST = 2, FOG = 3, RAIN = 4, SNOW = 5, STORM = 6;
     static final int WINTER = 0, SPRING = 1, SUMMER = 2, AUTUMN = 3;
+    // Landscapes, taking turns every VIEW_MINUTES.
+    static final int MOUNTAINS = 0, LAKE = 1, COAST = 2, FIELDS = 3, FOREST = 4, VIEWS = 5;
+    static final int VIEW_MINUTES = 20;
 
-    final int kind, season;
+    final int kind, season, view;
     final boolean snowy;
     final double elev, hourAngle, noonElev, moonPhase; // degrees; phase 0 new .. 0.5 full .. 1
     final long seed;
@@ -39,7 +42,9 @@ final class Scene {
         return RAIN; // drizzle, rain, sleet, showers
     }
 
-    Scene(int kind, int season, boolean snowy, double elev, double hourAngle, double noonElev, double moonPhase, long seed) {
+    Scene(int view, int kind, int season, boolean snowy, double elev, double hourAngle, double noonElev, double moonPhase,
+            long seed) {
+        this.view = view;
         this.kind = kind;
         this.season = season;
         this.snowy = snowy;
@@ -66,12 +71,13 @@ final class Scene {
         double[] sun = sun(lat, lon, now);
         double moon = (((now - 947182440000L) / 86400000.0 / 29.530588853) % 1 + 1) % 1; // from the new moon of 6 Jan 2000
         long seed = c.get(Calendar.YEAR) * 1000L + c.get(Calendar.DAY_OF_YEAR); // a new landscape every day
-        return new Scene(kind, season, snowy, sun[0], sun[1], sun[2], moon, seed);
+        int view = (int) ((now / (VIEW_MINUTES * 60000L) + seed) % VIEWS);
+        return new Scene(view, kind, season, snowy, sun[0], sun[1], sun[2], moon, seed);
     }
 
     /** Changes when the picture would visibly change: the sun moves a few degrees, the weather turns. */
     String key() {
-        return season + "," + snowy + "," + kind + "," + Math.round(elev / 2) + "," + Math.round(hourAngle / 8) + "," + seed;
+        return view + "," + season + "," + snowy + "," + kind + "," + Math.round(elev / 2) + "," + Math.round(hourAngle / 8) + "," + seed;
     }
 
     /** {elevation, hour angle (negative before noon), elevation at noon}, degrees. Low-precision solar position. */
@@ -128,6 +134,8 @@ final class Scene {
     private float[] haze;
     private boolean heavy;
     private float glow;
+    private int ground;      // LAND/PINE/LEAVES row: snow or the season
+    private Path lastBand;   // outline of the band band() drew last
 
     // ---------------------------------------------------------------- painting
 
@@ -199,32 +207,14 @@ final class Scene {
         }
         if (kind != CLEAR) clouds(c, w, h, low, r);
 
-        // Land, far to near, with mist settling in the valleys between ridges.
-        int s = snowy ? 0 : season;
+        // Land, far to near.
+        ground = snowy ? 0 : season;
         Random rr = new Random(seed), tr = new Random(seed + 7);
-        for (int i = 0; i < 5; i++) {
-            float[] y = ridge(i, w, h, rr);
-            Path path = new Path();
-            path.moveTo(0, h);
-            float top = h;
-            for (int k = 0; k < y.length; k++) { path.lineTo(k * 4, y[k]); top = Math.min(top, y[k]); }
-            path.lineTo(w, h);
-            path.close();
-            int col = land(LAND[s][i], i);
-            p.setShader(new LinearGradient(0, top, 0, h * (BASE[i] + 0.08f), col, mix(col, Color.BLACK, 0.18f), Shader.TileMode.CLAMP));
-            c.drawPath(path, p);
-            p.setShader(null);
-            if (i < 2 && (snowy || season != SUMMER || i == 0)) caps(c, path, w, h, i);
-            if (i >= 2) trees(c, y, w, h, i, s, tr);
-            if (i < 4) {
-                float a = kind == FOG ? 0.6f : heavy ? 0.35f : 0.2f;
-                float y0 = h * (BASE[i] - AMP[i] * 0.6f), y1 = h * (BASE[i] + 0.02f), y2 = y1 + h * 0.06f;
-                p.setShader(new LinearGradient(0, y0, 0, y2, new int[]{alpha(sky[2], 0), alpha(sky[2], a), alpha(sky[2], 0)},
-                        new float[]{0, (y1 - y0) / (y2 - y0), 1}, Shader.TileMode.CLAMP));
-                c.drawRect(0, y0, w, y2, p);
-                p.setShader(null);
-            }
-        }
+        if (view == LAKE) lake(c, bm, w, h, rr, tr);
+        else if (view == COAST) coast(c, w, h, rr, tr, sunX, low);
+        else if (view == FIELDS) fields(c, w, h, rr, tr);
+        else if (view == FOREST) forest(c, w, h, rr, tr);
+        else mountains(c, w, h, rr, tr);
         if (kind == FOG) {
             p.setShader(new LinearGradient(0, h * 0.35f, 0, h, new int[]{alpha(sky[2], 0), alpha(sky[2], 0.35f), alpha(sky[2], 0.1f)},
                     null, Shader.TileMode.CLAMP));
@@ -240,11 +230,10 @@ final class Scene {
         return bm;
     }
 
-    /** One ridge line, a y per 4 px: sharp peaks far away, rolling hills near. */
-    private static float[] ridge(int i, int w, int h, Random r) {
+    /** One ridge line around base (fraction of h), a y per 4 px: sharp peaks or rolling hills. */
+    private static float[] ridge(int w, int h, float base, float amp, boolean peaks, Random r) {
         int n = w / 4 + 2;
         float[] y = new float[n];
-        boolean peaks = i < 2;
         double f1 = peaks ? 1.3 + r.nextDouble() * 1.0 : 0.8 + r.nextDouble() * 0.8;
         double f2 = peaks ? f1 * (2.3 + r.nextDouble() * 0.6) : 2 + r.nextDouble() * 2;
         double f3 = 11 + r.nextDouble() * 8, f4 = 27 + r.nextDouble() * 20, f5 = 0.5 + r.nextDouble() * 0.5;
@@ -261,7 +250,7 @@ final class Scene {
                 v = 0.5 + 0.5 * (0.62 * Math.sin(6.283 * f1 * t + p1) + 0.3 * Math.sin(6.283 * f2 * t + p2)
                         + 0.08 * Math.sin(6.283 * f3 * t + p3));
             }
-            y[k] = (float) (h * (BASE[i] - AMP[i] * v));
+            y[k] = (float) (h * (base - amp * v));
         }
         return y;
     }
@@ -271,8 +260,9 @@ final class Scene {
     }
 
     /** Snow above the snow line of a mountain ridge. */
-    private void caps(Canvas c, Path ridge, int w, int h, int i) {
-        float line = h * (BASE[i] - AMP[i] * (snowy ? 0.45f : season == SUMMER ? 0.85f : 0.68f));
+    private void caps(Canvas c, Path ridge, int w, int h, int i, float base, float amp) {
+        if (!snowy && season == SUMMER && i > 0) return;
+        float line = h * (base - amp * (snowy ? 0.45f : season == SUMMER ? 0.85f : 0.68f));
         Path cap = new Path();
         cap.moveTo(0, 0);
         for (int x = 0; x <= w; x += 8) {
@@ -288,19 +278,26 @@ final class Scene {
         c.restore();
     }
 
-    /** Forest along a ridge: tiny far away, tall pines in front; leafy trees outside winter. */
-    private void trees(Canvas c, float[] y, int w, int h, int i, int s, Random r) {
-        float minH = i == 2 ? 0.010f : i == 3 ? 0.02f : 0.05f, maxH = i == 2 ? 0.02f : i == 3 ? 0.042f : 0.12f;
-        float gapMin = i == 2 ? 0.002f : i == 3 ? 0.004f : 0.008f, gapMax = i == 2 ? 0.006f : i == 3 ? 0.009f : 0.025f;
+    /**
+     * Forest along a ridge: tiny far away (i = 2), tall pines in front (4); leafy trees outside winter.
+     * size scales the trees, spacing the gaps between them, leafyShare is the part that aren't pines.
+     */
+    private void trees(Canvas c, float[] y, int w, int h, int i, Random r, float size, float spacing, float leafyShare) {
+        int s = ground;
+        float minH = size * (i == 2 ? 0.010f : i == 3 ? 0.02f : 0.05f), maxH = size * (i == 2 ? 0.02f : i == 3 ? 0.042f : 0.12f);
+        float gapMin = spacing * (i == 2 ? 0.002f : i == 3 ? 0.004f : 0.008f);
+        float gapMax = spacing * (i == 2 ? 0.006f : i == 3 ? 0.009f : 0.025f);
         Path pines = new Path(), snow = new Path();
         Paint p = new Paint(Paint.ANTI_ALIAS_FLAG);
         int[] leaves = LEAVES[s];
         for (float x = -r.nextFloat() * w * gapMax; x < w + h * maxH; x += w * (gapMin + r.nextFloat() * (gapMax - gapMin))) {
             float th = h * (minH + r.nextFloat() * (maxH - minH));
-            boolean leafy = leaves.length > 0 && r.nextFloat() < 0.3f;
+            boolean leafy = leaves.length > 0 && r.nextFloat() < leafyShare;
             int leaf = leafy ? leaves[r.nextInt(leaves.length)] : 0;
             if (i == 2 && Math.sin(x * 0.004 + seed) > 0.3) continue; // meadows between the far woods
-            float base = y[Math.max(0, Math.min(y.length - 1, (int) (x / 4)))] + th * 0.08f;
+            // Rooted a fixed step below the ridge: rooting tall trees lower left their flat bottoms stepped.
+            float base = y[Math.max(0, Math.min(y.length - 1, (int) (x / 4)))] + h * maxH * 0.05f;
+            if (base >= h * 0.98f) continue; // no land here
             if (leafy) {
                 p.setColor(land(leaf, i));
                 c.drawRect(x - th * 0.03f, base - th * 0.35f, x + th * 0.03f, base, p);
@@ -315,20 +312,248 @@ final class Scene {
                 pines.lineTo(x - half, bot);
                 pines.close();
                 if (snowy && i >= 3) {
-                    snow.moveTo(x, tt);
-                    snow.lineTo(x + half * 0.5f, tt + th * 0.2f);
-                    snow.lineTo(x - half * 0.5f, tt + th * 0.2f);
-                    snow.close();
+                    // Snow on the tip, and on the branch ends of each lower tier, below the one above.
+                    float a = k == 0 ? tt : tt + th * 0.2f, b = k == 0 ? tt + th * 0.12f : a + th * 0.05f;
+                    float ha = half * (a - tt) / (th * 0.4f), hb = half * (b - tt) / (th * 0.4f);
+                    if (k == 0) {
+                        snow.moveTo(x, a);
+                        snow.lineTo(x + hb, b);
+                        snow.lineTo(x - hb, b);
+                        snow.close();
+                    } else {
+                        for (int sd = -1; sd <= 1; sd += 2) {
+                            snow.moveTo(x + sd * ha * 0.45f, a);
+                            snow.lineTo(x + sd * ha, a);
+                            snow.lineTo(x + sd * hb, b);
+                            snow.lineTo(x + sd * hb * 0.75f, b);
+                            snow.close();
+                        }
+                    }
                 }
             }
             pines.addRect(x - th * 0.025f, base - th * 0.2f, x + th * 0.025f, base, Path.Direction.CW);
         }
+        if (spacing < 1 && i >= 3) { // a dense wood: the undergrowth joins the trunks into one dark floor
+            float top = h * maxH * 0.15f, foot = h * maxH * 0.05f + 1;
+            pines.moveTo(0, y[0] + foot);
+            for (int k = 0; k < y.length; k++) pines.lineTo(k * 4, y[k] - top);
+            for (int k = y.length - 1; k >= 0; k--) pines.lineTo(k * 4, y[k] + foot);
+            pines.close();
+        }
         p.setColor(land(mix(PINE[s], LAND[s][i], 0.15f), i));
         c.drawPath(pines, p);
         if (snowy && i >= 3) {
-            p.setColor(alpha(land(0xFFE2D9D4, i), 0.6f));
+            p.setColor(alpha(land(0xFFEAE2DC, i), 0.8f));
             c.drawPath(snow, p);
         }
+    }
+
+    // ---------------------------------------------------------------- landscapes
+
+    /** One band of land, far (depth 0) to near (4): the ridge filled to the bottom, shaded and hazed. */
+    private float[] band(Canvas c, int w, int h, int depth, float base, float amp, boolean peaks, Random rr) {
+        float[] y = ridge(w, h, base, amp, peaks, rr);
+        Path path = new Path();
+        path.moveTo(0, h);
+        float top = h;
+        for (int k = 0; k < y.length; k++) { path.lineTo(k * 4, y[k]); top = Math.min(top, y[k]); }
+        path.lineTo(w, h);
+        path.close();
+        fillLand(c, path, land(LAND[ground][depth], depth), top, h * (base + 0.08f));
+        lastBand = path;
+        return y;
+    }
+
+    private void fillLand(Canvas c, Path path, int col, float top, float bottom) {
+        Paint p = new Paint(Paint.ANTI_ALIAS_FLAG | Paint.DITHER_FLAG);
+        p.setShader(new LinearGradient(0, top, 0, bottom, col, mix(col, Color.BLACK, 0.18f), Shader.TileMode.CLAMP));
+        c.drawPath(path, p);
+    }
+
+    /** Mist settling at the foot of a band, where the next one will stand. */
+    private void mist(Canvas c, int w, int h, float base, float amp) {
+        float a = kind == FOG ? 0.6f : heavy ? 0.35f : 0.2f;
+        float y0 = h * (base - amp * 0.6f), y1 = h * (base + 0.02f), y2 = y1 + h * 0.06f;
+        Paint p = new Paint(Paint.DITHER_FLAG);
+        p.setShader(new LinearGradient(0, y0, 0, y2, new int[]{alpha(sky[2], 0), alpha(sky[2], a), alpha(sky[2], 0)},
+                new float[]{0, (y1 - y0) / (y2 - y0), 1}, Shader.TileMode.CLAMP));
+        c.drawRect(0, y0, w, y2, p);
+    }
+
+    /** Ranges of peaks behind wooded hills. */
+    private void mountains(Canvas c, int w, int h, Random rr, Random tr) {
+        for (int i = 0; i < 5; i++) {
+            float[] y = band(c, w, h, i, BASE[i], AMP[i], i < 2, rr);
+            if (i < 2) caps(c, lastBand, w, h, i, BASE[i], AMP[i]);
+            if (i >= 2) trees(c, y, w, h, i, tr, 1f, 1f, 0.3f);
+            if (i < 4) mist(c, w, h, BASE[i], AMP[i]);
+        }
+    }
+
+    /** Peaks over a still lake that mirrors them (frozen in winter), a wooded shore in front. */
+    private void lake(Canvas c, Bitmap bm, int w, int h, Random rr, Random tr) {
+        for (int i = 0; i < 2; i++) {
+            band(c, w, h, i, BASE[i], AMP[i], true, rr);
+            caps(c, lastBand, w, h, i, BASE[i], AMP[i]);
+            mist(c, w, h, BASE[i], AMP[i]);
+        }
+        float[] y = band(c, w, h, 2, 0.63f, 0.04f, false, rr);
+        trees(c, y, w, h, 2, tr, 1f, 0.8f, 0.3f);
+
+        float water = h * 0.665f;
+        int rh = (int) Math.ceil(h - water);
+        Bitmap above = Bitmap.createBitmap(bm, 0, (int) water - rh, w, rh);
+        Paint p = new Paint(Paint.FILTER_BITMAP_FLAG | Paint.DITHER_FLAG);
+        c.save();
+        c.translate(0, 2 * water); // mirror about the waterline
+        c.scale(1, -1);
+        c.drawBitmap(above, 0, water - rh, p);
+        c.restore();
+        above.recycle();
+        // Water darkens and takes the sky's colour with depth; ice is pale and dull.
+        p.setShader(new LinearGradient(0, water, 0, h,
+                new int[]{alpha(sky[2], snowy ? 0.6f : 0.2f), alpha(mix(sky[0], Color.BLACK, 0.3f), snowy ? 0.55f : 0.5f)},
+                null, Shader.TileMode.CLAMP));
+        c.drawRect(0, water, w, h, p);
+        p.setShader(null);
+        Random r = new Random(seed + 11);
+        p.setStrokeCap(Paint.Cap.ROUND);
+        p.setStrokeWidth(Math.max(1, h / 700f));
+        int streak = snowy ? lit(0xFFEDE5DE) : mix(sky[2], Color.WHITE, 0.25f);
+        for (int k = 0; k < 160; k++) { // ripples, or wind-blown snow on the ice
+            float yy = water + 3 + (h - water) * r.nextFloat() * r.nextFloat(), x = r.nextFloat() * w;
+            float len = w * (0.01f + 0.05f * r.nextFloat()) * (1 + 2 * (yy - water) / (h - water));
+            p.setColor(alpha(streak, 0.08f + 0.17f * r.nextFloat()));
+            c.drawLine(x, yy, x + len, yy, p);
+        }
+        y = band(c, w, h, 4, 0.92f, 0.035f, false, rr);
+        trees(c, y, w, h, 4, tr, 1f, 1.2f, 0.3f);
+    }
+
+    /** The sea to the horizon with a path of light under the sun or moon, a wooded headland, dunes. */
+    private void coast(Canvas c, int w, int h, Random rr, Random tr, float sunX, float low) {
+        float sea = h * 0.60f;
+        Paint p = new Paint(Paint.ANTI_ALIAS_FLAG | Paint.DITHER_FLAG);
+        int near = mix(scale(sky[0], 0.55f), lit(0xFF2E3A42), 0.5f);
+        p.setShader(new LinearGradient(0, sea, 0, h, mix(sky[2], sky[1], 0.35f), near, Shader.TileMode.CLAMP));
+        c.drawRect(0, sea, w, h, p);
+        p.setShader(null);
+        Random r = new Random(seed + 13);
+        p.setStrokeCap(Paint.Cap.ROUND);
+        p.setStrokeWidth(Math.max(1, h / 600f));
+        for (int k = 0; k < 220; k++) { // swell
+            float d = r.nextFloat(), yy = sea + 2 + (h - sea) * d * d, x = r.nextFloat() * w;
+            p.setColor(alpha(mix(sky[2], Color.WHITE, 0.2f), 0.06f + 0.1f * r.nextFloat()));
+            c.drawLine(x, yy, x + w * (0.01f + 0.04f * d + 0.02f * r.nextFloat()), yy, p);
+        }
+        boolean sun = elev > -4 && !heavy && kind != FOG, moon = elev < -3 && !heavy && kind != FOG;
+        if (sun || moon) {
+            float cx = sun ? sunX : w * 0.78f;
+            int glint = sun ? mix(0xFFFBEBD0, 0xFFF2B070, low) : 0xFFEBD3A8;
+            float bright = sun ? 0.75f : 0.45f * clamp((float) (-elev - 3) / 4, 0, 1);
+            for (int k = 0; k < 260; k++) { // the path of light, widening towards the shore
+                float d = r.nextFloat(), yy = sea + 2 + (h - sea) * d * d * 0.9f;
+                float spread = w * (0.008f + 0.07f * d), x = cx + (float) r.nextGaussian() * spread;
+                p.setColor(alpha(glint, bright * (0.35f + 0.65f * r.nextFloat()) * (1 - d * 0.6f)));
+                c.drawLine(x, yy, x + w * (0.004f + 0.012f * d), yy, p);
+            }
+        }
+        // Haze on the horizon.
+        p.setShader(new LinearGradient(0, sea - h * 0.03f, 0, sea + h * 0.03f,
+                new int[]{alpha(sky[2], 0), alpha(sky[2], 0.5f), alpha(sky[2], 0)}, null, Shader.TileMode.CLAMP));
+        c.drawRect(0, sea - h * 0.03f, w, sea + h * 0.03f, p);
+        p.setShader(null);
+
+        // A headland standing in the sea away from the sun, so it never hides the path of light:
+        // a rock face dropping to the water, a wooded top.
+        float lightX = sun ? sunX : w * 0.78f;
+        c.save();
+        if (lightX > w * 0.5f) c.scale(-1, 1, w * 0.5f, 0); // drawn on the right, mirrored to the left
+        float[] y = new float[w / 4 + 2];
+        double ph = rr.nextDouble() * 9;
+        float foot = w * 0.64f, top = w * 0.72f;
+        float wl0 = sea + h * 0.035f, wl1 = sea + h * 0.07f; // its waterline, nearer to the right
+        Path cliff = new Path(), face = new Path();
+        cliff.moveTo(foot, wl0);
+        cliff.cubicTo(w * 0.67f, sea - h * 0.02f, w * 0.69f, h * 0.49f, top, h * 0.477f);
+        face.moveTo(foot, wl0);
+        face.cubicTo(w * 0.67f, sea - h * 0.02f, w * 0.69f, h * 0.49f, top, h * 0.477f);
+        for (int k = 0; k < y.length; k++) {
+            float x = k * 4;
+            if (x < top) { y[k] = h; continue; }
+            y[k] = h * (0.47f - 0.012f * (float) Math.sin(x * 0.006 + ph) - 0.025f * (x - top) / (w - top));
+            cliff.lineTo(x, y[k]);
+        }
+        cliff.lineTo(w, y[y.length - 1]);
+        cliff.lineTo(w, wl1);
+        cliff.lineTo(foot, wl0);
+        cliff.close();
+        fillLand(c, cliff, land(LAND[ground][2], 2), h * 0.44f, wl1);
+        // The bare rock of the face, catching less light than the grass above it.
+        face.lineTo(top + w * 0.05f, h * 0.5f);
+        face.cubicTo(top + w * 0.03f, sea, top, wl0 + h * 0.01f, foot + w * 0.06f, wl0 + (wl1 - wl0) * 0.2f);
+        face.close();
+        p.setShader(null);
+        p.setColor(alpha(land(mix(0xFF5A5250, LAND[ground][2], 0.25f), 2), 0.85f));
+        c.drawPath(face, p);
+        // Surf along its foot.
+        p.setStyle(Paint.Style.STROKE);
+        p.setStrokeWidth(Math.max(1.5f, h / 400f));
+        p.setColor(alpha(mix(sky[2], Color.WHITE, 0.45f), 0.35f));
+        c.drawLine(foot - w * 0.01f, wl0, w, wl1, p);
+        p.setStyle(Paint.Style.FILL);
+        trees(c, y, w, h, 3, tr, 1.1f, 1f, 0.3f);
+        c.restore();
+        y = band(c, w, h, 4, 0.9f, 0.03f, false, rr);
+        trees(c, y, w, h, 4, tr, 0.8f, 4f, 0.25f);
+    }
+
+    /** Rolling farmland, furrowed (or snowed over), with lone trees. */
+    private void fields(Canvas c, int w, int h, Random rr, Random tr) {
+        float[] y = band(c, w, h, 1, 0.56f, 0.05f, false, rr);
+        trees(c, y, w, h, 2, tr, 0.8f, 1.5f, 0.5f);
+        mist(c, w, h, 0.56f, 0.05f);
+        float[][] bands = {{2, 0.64f, 0.035f}, {3, 0.73f, 0.035f}, {4, 0.87f, 0.03f}};
+        for (int b = 0; b < bands.length; b++) {
+            int depth = (int) bands[b][0];
+            y = band(c, w, h, depth, bands[b][1], bands[b][2], false, rr);
+            furrows(c, lastBand, w, h, depth, b % 2 == 0 ? 1 : -1, bands[b][1]);
+            trees(c, y, w, h, depth, tr, 1.1f, 7f, 0.75f);
+            if (b < bands.length - 1) mist(c, w, h, bands[b][1], bands[b][2]);
+        }
+    }
+
+    private void furrows(Canvas c, Path field, int w, int h, int depth, int dir, float base) {
+        // Rows running away from us, narrowing towards a point beyond the field.
+        Paint p = new Paint(Paint.ANTI_ALIAS_FLAG);
+        p.setColor(alpha(land(mix(LAND[ground][depth], Color.WHITE, 0.35f), depth), snowy ? 0.1f : 0.16f));
+        c.save();
+        c.clipPath(field);
+        float vx = w * (0.5f + dir * 0.45f), vy = h * (base - 0.12f), step = w * 0.07f;
+        Path rows = new Path();
+        for (float x = -w * 1.5f; x < w * 2.5f; x += step) {
+            rows.moveTo(vx, vy);
+            rows.lineTo(x, h);
+            rows.lineTo(x + step * 0.45f, h);
+            rows.close();
+        }
+        c.drawPath(rows, p);
+        c.restore();
+    }
+
+    /** Deep forest: far peaks, then ever taller pines closing in. */
+    private void forest(Canvas c, int w, int h, Random rr, Random tr) {
+        band(c, w, h, 0, 0.5f, 0.13f, true, rr);
+        caps(c, lastBand, w, h, 0, 0.5f, 0.13f);
+        mist(c, w, h, 0.5f, 0.13f);
+        float[] y = band(c, w, h, 2, 0.6f, 0.04f, false, rr);
+        trees(c, y, w, h, 2, tr, 1.3f, 0.6f, 0.2f);
+        mist(c, w, h, 0.6f, 0.04f);
+        y = band(c, w, h, 3, 0.7f, 0.04f, false, rr);
+        trees(c, y, w, h, 3, tr, 1.6f, 0.7f, 0.2f);
+        mist(c, w, h, 0.7f, 0.04f);
+        y = band(c, w, h, 4, 0.88f, 0.03f, false, rr);
+        trees(c, y, w, h, 4, tr, 1.7f, 0.55f, 0.15f);
     }
 
     /** Clouds: a few soft banks on a fair day, a low ceiling when it's grey, raining or snowing. */

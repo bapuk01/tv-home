@@ -9,11 +9,12 @@ Claude Code with one prompt, or do it by hand with the scripts here.
 On a 2 GB TCL Google TV this disabled 25 bloat apps and cut the home screen's memory use from
 192 MB to 83 MB. Everything is reversible: packages are disabled, never uninstalled.
 
-## Эта версия (Chromecast with Google TV, TCL, Windows, по-русски)
+## Эта версия (Chromecast with Google TV, TCL, планшеты, Windows, по-русски)
 
 Форк [mihirgupta0900/tv-home](https://github.com/mihirgupta0900/tv-home), доработанный для
-Chromecast with Google TV 2020 и телевизора TCL Smart TV Pro G08 (оба на Android 14 / Google TV)
-и сборки на Windows. Одна и та же сборка работает на обоих.
+Chromecast with Google TV 2020 и телевизора TCL Smart TV Pro G08 (оба на Android 14 / Google TV),
+планшетов на Android 9 и новее (проверено на Amazon Fire HD 10 2019 с Fire OS 7) и сборки на
+Windows. Одна и та же сборка работает везде.
 
 - **Русский интерфейс**: «Доброе утро», «Все приложения», «Настройки», дата по-русски.
 - **Погода под датой**: «Иркутск ❄️ −15°». Город определяется по местоположению приставки
@@ -26,9 +27,13 @@ Chromecast with Google TV 2020 и телевизора TCL Smart TV Pro G08 (о�
   - **О приложении**: страница приложения в настройках Android.
 - **Кнопка «Источники»** показывается только там, где есть входы: на TCL это HDMI 1–4, подписанные
   устройства и «Эфирное ТВ»; на Chromecast её нет.
+- **Приложения для телефона**, поставленные из APK (у них нет значка «для ТВ»), тоже появляются в
+  «Все приложения» и открываются с плитки.
 - **Плавная прокрутка** на слабом железе: фон рисуется в один слой, без тяжёлых теней.
-- **Заставка** после 15 минут простоя (во время фильма не включается): нарисованный пейзаж в тёплых
-  приглушённых тонах — горы, лес, небо. Он меняется по времени года, по настоящей высоте солнца над
+- **Заставка** после 15 минут простоя (во время фильма не включается) или сразу по кнопке «Назад» на
+  главном экране: нарисованный пейзаж в тёплых приглушённых тонах. Каждые 20 минут он сменяется
+  другим — горы, озеро с отражением (зимой замёрзшее), морской берег с солнечной или лунной дорожкой,
+  поля, густой лес. Он меняется по времени года, по настоящей высоте солнца над
   вашим городом (рассвет, день, закат, ночь с луной в нужной фазе) и по погоде: облака, туман, идущий
   снег или дождь. Поверх — часы, погода с ветром и влажностью, прогноз на 4 дня и календарь месяца
   с выходными и праздниками. Текст понемногу сдвигается, чтобы не выжигать экран.
@@ -41,7 +46,24 @@ Chromecast with Google TV 2020 и телевизора TCL Smart TV Pro G08 (о�
   `install-launcher.ps1` включает её сам (`-ScreensaverMinutes 0` — не трогать заставку). Посмотреть
   пейзаж для любой погоды без ожидания:
   `adb shell am start -n com.mihir.tvhome/.ScenePreview --ei code 71 --ei season 0 --ef elev -20`
-  (параметры описаны в [ScenePreview.java](launcher/src/com/mihir/tvhome/ScenePreview.java)).
+  (параметры описаны в [ScenePreview.java](launcher/src/com/mihir/tvhome/ScenePreview.java),
+  `--ei view 0..4` выбирает пейзаж).
+- **Планшеты.** На устройстве с сенсорным экраном и без режима ТВ лаунчер сам переходит на касания:
+  приложение открывается касанием плитки, меню — долгим нажатием, «Переместить» — касанием плитки,
+  на место которой поставить. Подписи видны под всеми плитками, кнопки и меню крупнее, экран
+  листается пальцем. Строка состояния и кнопки навигации остаются на месте, в «Все приложения» —
+  все приложения планшета, включая встроенные. «Назад» из сетки прокручивает наверх, заставка
+  закрывается касанием. Экран всегда горизонтальный (в обе стороны). Установка по USB:
+
+  ```
+  adb install tvhome.apk
+  adb shell pm grant com.mihir.tvhome android.permission.ACCESS_FINE_LOCATION
+  adb shell appops set com.mihir.tvhome WRITE_SETTINGS allow
+  adb shell cmd package set-home-activity com.mihir.tvhome/.MainActivity
+  ```
+
+  На проверенном Fire HD 10 родной лаунчер Amazon был отключён заранее
+  (`adb shell pm disable-user --user 0 com.amazon.firelauncher`).
 - **Сборка и установка на Windows** без Gradle: [launcher/build.ps1](launcher/build.ps1),
   [tools/windows/](tools/windows/) и списки отключаемых приложений для
   [Chromecast](examples/chromecast-google-tv-2020/) и [TCL G08](examples/tcl-google-tv-g08/).
@@ -107,7 +129,7 @@ Undo everything with `tools/restore.sh <the same list>`.
 | Path | What it is |
 |---|---|
 | [PROMPT.md](PROMPT.md) | The prompt for Claude Code / any coding agent |
-| [launcher/](launcher/) | The home screen and its screensaver. 4.7 MB including the wallpapers; plain Android, no background services; network only for the weather |
+| [launcher/](launcher/) | The home screen and its screensaver. 11 MB including the wallpapers; plain Android, no background services; network only for the weather |
 | [launcher/build.ps1](launcher/build.ps1) | Windows build of the APK (no Gradle) |
 | [tools/windows/](tools/windows/) | Windows scripts: disable / restore a debloat list, build + install the launcher |
 | [launcher/res/values/config.xml](launcher/res/values/config.xml) | Dock apps, hidden apps, Live TV app, grid columns |
@@ -123,7 +145,7 @@ Undo everything with `tools/restore.sh <the same list>`.
   dropdown; the remote's Menu key opens it too), **Wi-Fi** (shows the network name) and **Settings**.
 - A dock of your favourite apps. The focused app's name appears above it over a glow coloured from
   its banner. Press Down for every other app in a grid.
-- 12 nature photos crossfade every 10 minutes, with a scrim so text stays readable. Swap them in
+- 24 nature photos crossfade every 10 minutes, with a scrim so text stays readable. Swap them in
   `launcher/assets/wallpapers/` (1920×1080 JPEGs, credits in `launcher/WALLPAPER-CREDITS.md`).
 - Deterministic D-pad focus, remembers the last tile, picks up newly installed apps on return.
 
@@ -150,7 +172,8 @@ Change the dock: edit `config.xml`, then run `launcher/build-and-install.sh`.
 
 Android TV and Google TV: TCL, Xiaomi/Redmi, Hisense, Sony, OnePlus, Realme, Nvidia Shield,
 Chromecast with Google TV and most others. Not Samsung (Tizen), LG (webOS) or Fire TV.
-Tested on: TCL Google TV (Android 11), Chromecast with Google TV 2020 (Android 14). Add yours to `examples/`.
+Tested on: TCL Google TV (Android 11), Chromecast with Google TV 2020 (Android 14). The same APK also runs
+on Android 9+ tablets in a touch mode (tested on an Amazon Fire HD 10 2019). Add yours to `examples/`.
 
 ## Credits
 

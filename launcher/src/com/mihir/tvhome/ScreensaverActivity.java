@@ -36,4 +36,11 @@ public class ScreensaverActivity extends Activity {
         if (e.getAction() == KeyEvent.ACTION_UP) finish();
         return true;
     }
+
+    /** On a tablet: a tap anywhere closes it. */
+    @Override
+    public boolean dispatchTouchEvent(android.view.MotionEvent e) {
+        if (e.getActionMasked() == android.view.MotionEvent.ACTION_UP) finish();
+        return true;
+    }
 }

@@ -76,10 +76,14 @@ public class MainActivity extends Activity {
     private final Set<String> hidden = new HashSet<>();
     private String liveTvPkg, inputPickerPkg;
     private int cols;
+    // A tablet (touchscreen, not a TV): tap instead of focus, system bars shown, bigger targets.
+    private boolean touch;
+    private boolean gridShown;      // touch: scrolled down to the grid (no focus to tell us)
 
     static final class App {
         String pkg, label;
         ComponentName component;
+        String category;    // LEANBACK_LAUNCHER for TV apps, LAUNCHER for phone apps sideloaded onto the TV
         Drawable art;
         boolean isBanner;
         int color;
@@ -144,9 +148,20 @@ public class MainActivity extends Activity {
         liveTvPkg = getString(R.string.live_tv_package);
         inputPickerPkg = getString(R.string.input_picker_package);
         cols = getResources().getInteger(R.integer.columns);
-        getWindow().getDecorView().setSystemUiVisibility(
-                View.SYSTEM_UI_FLAG_FULLSCREEN | View.SYSTEM_UI_FLAG_HIDE_NAVIGATION
-                        | View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY | View.SYSTEM_UI_FLAG_LAYOUT_STABLE);
+        PackageManager pm = getPackageManager();
+        touch = !pm.hasSystemFeature(PackageManager.FEATURE_LEANBACK) && pm.hasSystemFeature(PackageManager.FEATURE_TOUCHSCREEN);
+        if (touch) {
+            // Keep the clock, battery and Back/Home/Recents; draw the photo under the clear bars.
+            getWindow().clearFlags(android.view.WindowManager.LayoutParams.FLAG_FULLSCREEN);
+            getWindow().setStatusBarColor(Color.TRANSPARENT);
+            getWindow().setNavigationBarColor(Color.TRANSPARENT);
+            getWindow().getDecorView().setSystemUiVisibility(View.SYSTEM_UI_FLAG_LAYOUT_STABLE
+                    | View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN | View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION);
+        } else {
+            getWindow().getDecorView().setSystemUiVisibility(
+                    View.SYSTEM_UI_FLAG_FULLSCREEN | View.SYSTEM_UI_FLAG_HIDE_NAVIGATION
+                            | View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY | View.SYSTEM_UI_FLAG_LAYOUT_STABLE);
+        }
         setContentView(buildUi());
         getWindow().setBackgroundDrawable(null); // the root view paints black until the photo is in
         // 16-bit window (the photos are 16-bit already): half the memory traffic per frame, which
@@ -213,8 +228,12 @@ public class MainActivity extends Activity {
 
     @Override
     public void onBackPressed() {
-        // Home has nowhere to go back to; Back from the grid returns to the dock.
-        if (scroll.getScrollY() > 0 && !dockCards.isEmpty()) dockCards.get(0).requestFocus();
+        // Home has nowhere to go back to: Back from the grid returns to the dock, from the dock it
+        // starts the screensaver.
+        // On a tablet there's no focus to move: scroll back up instead.
+        if (scroll.getScrollY() > 0 && touch) scroll.smoothScrollTo(0, 0);
+        else if (scroll.getScrollY() > 0 && !dockCards.isEmpty()) dockCards.get(0).requestFocus();
+        else launch(new Intent(this, ScreensaverActivity.class));
     }
 
     // ---------------------------------------------------------------- layout
@@ -255,9 +274,15 @@ public class MainActivity extends Activity {
         hero = new FrameLayout(this);
         hero.setClipChildren(false);
         int screenH = getResources().getDisplayMetrics().heightPixels;
+        if (touch) { // drawn under the navigation bar too, so the full panel height
+            android.util.DisplayMetrics real = new android.util.DisplayMetrics();
+            getWindowManager().getDefaultDisplay().getRealMetrics(real);
+            screenH = real.heightPixels;
+        }
         content.addView(hero, new LinearLayout.LayoutParams(-1, screenH));
 
-        hero.addView(buildHeader(), lp(-1, -2, Gravity.TOP, dp(48), dp(36), dp(48), 0));
+        View header = buildHeader();
+        hero.addView(header, lp(-1, -2, Gravity.TOP, dp(48), dp(36), dp(48), 0));
 
         LinearLayout bottom = new LinearLayout(this);
         bottom.setOrientation(LinearLayout.VERTICAL);
@@ -270,6 +295,8 @@ public class MainActivity extends Activity {
         title.setSingleLine(true);
         bottom.addView(title, new LinearLayout.LayoutParams(-2, -2));
         ((LinearLayout.LayoutParams) title.getLayoutParams()).setMargins(dp(8), 0, 0, dp(14));
+        // On a tablet nothing is focused to name: every tile carries its own label instead.
+        if (touch) title.setVisibility(View.GONE);
 
         dockRow = new LinearLayout(this);
         dockRow.setOrientation(LinearLayout.HORIZONTAL);
@@ -294,7 +321,39 @@ public class MainActivity extends Activity {
         grid.setClipChildren(false);
         grid.setClipToPadding(false);
         content.addView(grid, llp(-1, -2, dp(68), 0, dp(68), dp(160)));
+
+        if (touch) {
+            // Keep the header clear of the status bar and the dock clear of the navigation bar.
+            root.setOnApplyWindowInsetsListener((v, in) -> {
+                ((FrameLayout.LayoutParams) header.getLayoutParams()).topMargin = dp(28) + in.getSystemWindowInsetTop();
+                ((FrameLayout.LayoutParams) bottom.getLayoutParams()).bottomMargin = dp(24) + in.getSystemWindowInsetBottom();
+                ((LinearLayout.LayoutParams) grid.getLayoutParams()).bottomMargin = dp(48) + in.getSystemWindowInsetBottom();
+                header.requestLayout();
+                return in.consumeSystemWindowInsets();
+            });
+            // No focus moving between dock and grid: the scroll position decides the glow and dimming.
+            scroll.setOnScrollChangeListener((v, x, y, ox, oy) -> {
+                boolean inGrid = y > hero.getHeight() * 0.3f;
+                if (inGrid != gridShown) {
+                    gridShown = inGrid;
+                    fadeGlow(inGrid ? 0f : 1f);
+                    // Over the grid the bars get a dark backing so tiles don't run under the icons.
+                    getWindow().setStatusBarColor(inGrid ? 0xE60E0E10 : Color.TRANSPARENT);
+                    getWindow().setNavigationBarColor(inGrid ? 0xE60E0E10 : Color.TRANSPARENT);
+                }
+            });
+        }
         return root;
+    }
+
+    /** Touch feedback over a view: a soft white ripple clipped to its rounded shape. */
+    private void addRipple(View v, float radius) {
+        if (!touch) return;
+        GradientDrawable mask = new GradientDrawable();
+        mask.setCornerRadius(radius);
+        mask.setColor(Color.WHITE);
+        v.setForeground(new android.graphics.drawable.RippleDrawable(
+                android.content.res.ColorStateList.valueOf(0x40FFFFFF), null, mask));
     }
 
     private View buildHeader() {
@@ -333,6 +392,9 @@ public class MainActivity extends Activity {
         weather.setVisibility(View.GONE);
         weatherCity = text(23, "sans-serif-light", Color.WHITE);
         weatherCity.setSingleLine(true);
+        // A long name is cut, never the temperature after it.
+        weatherCity.setMaxWidth(dp(250));
+        weatherCity.setEllipsize(android.text.TextUtils.TruncateAt.END);
         weather.addView(weatherCity, llp(-2, -2, 0, 0, dp(14), 0));
         weatherIcon = new Screensaver.Icon(this);
         weatherIcon.setShadow(dp(6), 0x99000000);
@@ -362,7 +424,7 @@ public class MainActivity extends Activity {
         TextView settings = pill("Настройки", "⚙");
         settings.setOnClickListener(v -> showSettingsMenu(v));
         for (TextView p : new TextView[]{inputs, wifiPill, hiddenPill, settings}) {
-            right.addView(p, llp(-2, dp(30), dp(10), 0, 0, 0));
+            right.addView(p, llp(-2, dp(touch ? 42 : 30), dp(10), 0, 0, 0));
             pills.add(p);
         }
         header.addView(right, new FrameLayout.LayoutParams(-2, -2, Gravity.END | Gravity.TOP));
@@ -370,14 +432,15 @@ public class MainActivity extends Activity {
     }
 
     private TextView pill(String label, String glyph) {
-        TextView p = text(11, "sans-serif-medium", 0xE6FFFFFF);
+        TextView p = text(touch ? 14 : 11, "sans-serif-medium", 0xE6FFFFFF);
         p.setText(glyph + "  " + label);
         p.setGravity(Gravity.CENTER);
-        p.setPadding(dp(14), 0, dp(14), 0);
+        p.setPadding(dp(touch ? 18 : 14), 0, dp(touch ? 18 : 14), 0);
         p.setFocusable(true);
         p.setId(View.generateViewId());
+        addRipple(p, dp(touch ? 21 : 15));
         GradientDrawable bg = new GradientDrawable();
-        bg.setCornerRadius(dp(15));
+        bg.setCornerRadius(dp(touch ? 21 : 15));
         bg.setColor(0x66000000);
         bg.setStroke(dp(1), 0x33FFFFFF);
         p.setBackground(bg);
@@ -398,16 +461,26 @@ public class MainActivity extends Activity {
         PackageManager pm = getPackageManager();
         android.content.pm.ChangedPackages changed = pm.getChangedPackages(packageSeq);
         if (changed != null) packageSeq = changed.getSequenceNumber();
-        Intent q = new Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LEANBACK_LAUNCHER);
         Map<String, App> byPkg = apps;
         byPkg.clear();
-        for (ResolveInfo ri : pm.queryIntentActivities(q, 0)) {
+        // TV apps first; then apps made for phones (only a LAUNCHER entry), which sideloaded APKs often
+        // are. Of those, only ones the user installed: the system's phone-only entries stay out.
+        List<ResolveInfo> found = new ArrayList<>(pm.queryIntentActivities(
+                new Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LEANBACK_LAUNCHER), 0));
+        int tvApps = found.size();
+        found.addAll(pm.queryIntentActivities(new Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER), 0));
+        for (int k = 0; k < found.size(); k++) {
+            ResolveInfo ri = found.get(k);
             ActivityInfo ai = ri.activityInfo;
             if (hidden.contains(ai.packageName) || byPkg.containsKey(ai.packageName)) continue;
+            boolean tv = k < tvApps;
+            // On a tablet every app is a phone-style app, built-in ones (browser, camera) included.
+            if (!tv && !touch && (ai.applicationInfo.flags & android.content.pm.ApplicationInfo.FLAG_SYSTEM) != 0) continue;
             App a = new App();
             a.pkg = ai.packageName;
             a.label = String.valueOf(ri.loadLabel(pm));
             a.component = new ComponentName(ai.packageName, ai.name);
+            a.category = tv ? Intent.CATEGORY_LEANBACK_LAUNCHER : Intent.CATEGORY_LAUNCHER;
             Drawable banner = ai.loadBanner(pm);
             if (banner == null) banner = ai.applicationInfo.loadBanner(pm);
             a.isBanner = banner != null;
@@ -528,7 +601,17 @@ public class MainActivity extends Activity {
         movingPkg = pkg;
         focusedPkg = pkg;
         layoutApps();
-        Toast.makeText(this, "Двигайте стрелками, OK — готово", Toast.LENGTH_LONG).show();
+        Toast.makeText(this, touch ? "Нажмите плитку, на место которой поставить" : "Двигайте стрелками, OK — готово",
+                Toast.LENGTH_LONG).show();
+    }
+
+    /** Touch: put the moving app where `target` is (the others shift along); tapping itself cancels. */
+    private void placeMoving(String target) {
+        int to = order.indexOf(target);
+        if (!target.equals(movingPkg) && to >= 0 && order.remove(movingPkg)) order.add(to, movingPkg);
+        movingPkg = null;
+        saveOrder();
+        layoutApps();
     }
 
     /** Swap the moving app with its neighbour: ±1 along the row, ±cols to the row above/below. */
@@ -604,23 +687,38 @@ public class MainActivity extends Activity {
         if (app.pkg.equals(movingPkg)) ring.setStroke(dp(4), 0xFF4DA3FF);
         View shine = new View(this);
         shine.setBackground(ring);
-        shine.setAlpha(0f);
+        // Touch: no focus ring, so the ring marks only the app being moved.
+        shine.setAlpha(touch && app.pkg.equals(movingPkg) ? 1f : 0f);
         card.addView(shine, new FrameLayout.LayoutParams(-1, -1));
+        addRipple(card, dp(10));
 
         box.addView(card, new LinearLayout.LayoutParams(-1, -2));
 
-        TextView label = text(11, "sans-serif-medium", Color.WHITE);
+        TextView label = text(touch ? 13 : 11, "sans-serif-medium", Color.WHITE);
         label.setText(app.label);
         label.setSingleLine(true);
+        label.setEllipsize(android.text.TextUtils.TruncateAt.END);
         label.setGravity(Gravity.CENTER);
-        label.setAlpha(0f);
-        if (!inDock) box.addView(label, llp(-1, -2, 0, dp(10), 0, 0));
+        label.setAlpha(touch ? 1f : 0f);
+        if (touch) label.setShadowLayer(dp(4), 0, dp(1), 0xCC000000);
+        if (!inDock || touch) box.addView(label, llp(-1, -2, 0, dp(10), 0, 0));
 
-        card.setOnClickListener(v -> launch(new Intent(Intent.ACTION_MAIN)
-                .addCategory(Intent.CATEGORY_LEANBACK_LAUNCHER)
-                .setComponent(app.component)
-                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_RESET_TASK_IF_NEEDED)));
+        card.setOnClickListener(v -> {
+            if (touch && movingPkg != null) { placeMoving(app.pkg); return; }
+            launch(new Intent(Intent.ACTION_MAIN)
+                    .addCategory(app.category)
+                    .setComponent(app.component)
+                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_RESET_TASK_IF_NEEDED));
+        });
         card.setOnLongClickListener(v -> { showAppMenu(v, app); return true; });
+        if (touch) card.setOnTouchListener((v, ev) -> {
+            // The tile sinks a little under the finger and springs back when it lifts.
+            int a = ev.getActionMasked();
+            if (a == android.view.MotionEvent.ACTION_DOWN) v.animate().scaleX(0.95f).scaleY(0.95f).setDuration(90).start();
+            else if (a == android.view.MotionEvent.ACTION_UP || a == android.view.MotionEvent.ACTION_CANCEL)
+                v.animate().scaleX(1f).scaleY(1f).setInterpolator(new OvershootInterpolator(2f)).setDuration(220).start();
+            return false;
+        });
         card.setOnFocusChangeListener((v, has) -> {
             float s = has ? (inDock ? 1.12f : 1.1f) : 1f;
             // No elevation shadow: on the Chromecast's GPU it cost ~25% of the frames while scrolling.
@@ -628,7 +726,8 @@ public class MainActivity extends Activity {
                     .setInterpolator(has ? new OvershootInterpolator(1.8f) : new DecelerateInterpolator())
                     .setDuration(has ? 320 : 200).start();
             shine.animate().alpha(has ? 1f : 0f).setDuration(160).start();
-            label.animate().alpha(has ? 1f : 0f).translationY(has ? dp(4) : 0).setDuration(200).start();
+            // Touch: labels always show (a keyboard or remote on a tablet can still move focus).
+            if (!touch) label.animate().alpha(has ? 1f : 0f).translationY(has ? dp(4) : 0).setDuration(200).start();
             if (!has) return;
             lastFocusedId = v.getId();
             focusedPkg = app.pkg;
@@ -741,10 +840,11 @@ public class MainActivity extends Activity {
         bg.setStroke(dp(1), 0x26FFFFFF);
         list.setBackground(bg);
 
-        PopupWindow pw = new PopupWindow(list, dp(200), -2, true);
+        int width = dp(touch ? 280 : 200);
+        PopupWindow pw = new PopupWindow(list, width, -2, true);
         for (TextView r : rows) {
             r.setOnClickListener(v -> { pw.dismiss(); ((Runnable) v.getTag()).run(); });
-            list.addView(r, new LinearLayout.LayoutParams(-1, dp(36)));
+            list.addView(r, new LinearLayout.LayoutParams(-1, dp(touch ? 50 : 36)));
         }
         for (int i = 0; i < rows.size(); i++) {
             TextView r = rows.get(i);
@@ -758,12 +858,14 @@ public class MainActivity extends Activity {
         pw.setOnDismissListener(() -> { menu = null; anchor.requestFocus(); });
         menu = pw;
         // Below the anchor, or above it when it sits too low (the dock) for the menu to fit.
-        list.measure(View.MeasureSpec.makeMeasureSpec(dp(200), View.MeasureSpec.EXACTLY), View.MeasureSpec.UNSPECIFIED);
+        list.measure(View.MeasureSpec.makeMeasureSpec(width, View.MeasureSpec.EXACTLY), View.MeasureSpec.UNSPECIFIED);
         int[] at = new int[2];
         anchor.getLocationOnScreen(at);
         int below = at[1] + anchor.getHeight() + dp(8);
         boolean fits = below + list.getMeasuredHeight() <= getResources().getDisplayMetrics().heightPixels;
-        pw.showAtLocation(anchor, Gravity.NO_GRAVITY, at[0], fits ? below : at[1] - list.getMeasuredHeight() - dp(8));
+        // Kept on screen: a pill at the right edge would push a wider menu past it.
+        int x = Math.max(dp(8), Math.min(at[0], getResources().getDisplayMetrics().widthPixels - width - dp(8)));
+        pw.showAtLocation(anchor, Gravity.NO_GRAVITY, x, fits ? below : at[1] - list.getMeasuredHeight() - dp(8));
         rows.get(0).requestFocus();
     }
 
@@ -774,13 +876,14 @@ public class MainActivity extends Activity {
     }
 
     private TextView menuRow(CharSequence label, Runnable action) {
-        TextView r = text(13, "sans-serif", Color.WHITE);
+        TextView r = text(touch ? 16 : 13, "sans-serif", Color.WHITE);
         r.setText(label);
         r.setTag(action);
         r.setId(View.generateViewId());
         r.setGravity(Gravity.CENTER_VERTICAL);
-        r.setPadding(dp(14), 0, dp(14), 0);
+        r.setPadding(dp(touch ? 18 : 14), 0, dp(14), 0);
         r.setFocusable(true);
+        addRipple(r, dp(10));
         GradientDrawable bg = new GradientDrawable();
         bg.setCornerRadius(dp(10));
         bg.setColor(Color.TRANSPARENT);
@@ -842,7 +945,7 @@ public class MainActivity extends Activity {
     /** "Настройки": the TV's settings, plus the screensaver's idle time and a way to see it now. */
     private void showSettingsMenu(View anchor) {
         List<TextView> rows = new ArrayList<>();
-        rows.add(menuRow("Настройки ТВ", () -> launch(new Intent(Settings.ACTION_SETTINGS))));
+        rows.add(menuRow(touch ? "Настройки планшета" : "Настройки ТВ", () -> launch(new Intent(Settings.ACTION_SETTINGS))));
         rows.add(menuRow("Заставка · " + shortMinutes(screensaverMinutes()), () -> showScreensaverMenu(anchor)));
         rows.add(menuRow("Показать заставку", () -> launch(new Intent(this, ScreensaverActivity.class))));
         showMenu(anchor, rows);

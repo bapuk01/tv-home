@@ -38,7 +38,7 @@ final class Weather {
     final int[][] days; // {WMO code, max, min} from today on
 
     private Weather(SharedPreferences p) {
-        city = p.getString("w_city", "");
+        city = tidyCity(p.getString("w_city", ""));
         code = p.getInt("w_code", -1);
         temp = p.getInt("w_temp", 0);
         wind = p.getInt("w_wind", -1);
@@ -80,11 +80,21 @@ final class Weather {
             if (best != null) { fetch(c, best.getLatitude(), best.getLongitude(), done); return; }
             String p = providers.contains("fused") ? "fused"
                     : providers.contains(LocationManager.NETWORK_PROVIDER) ? LocationManager.NETWORK_PROVIDER : null;
-            if (p != null) {
+            if (p != null && android.os.Build.VERSION.SDK_INT >= 30) {
                 lm.getCurrentLocation(p, null, c.getMainExecutor(), l -> {
                     if (l != null) fetch(c, l.getLatitude(), l.getLongitude(), done);
                     else fetchSaved(c, done);
                 });
+                return;
+            }
+            if (p != null) { // Android 9-10 (Fire tablets): one update, or the last place if none comes
+                lm.requestSingleUpdate(p, new android.location.LocationListener() {
+                    @Override public void onLocationChanged(Location l) { fetch(c, l.getLatitude(), l.getLongitude(), done); }
+                    @Override public void onStatusChanged(String s, int i, android.os.Bundle b) { }
+                    @Override public void onProviderEnabled(String s) { }
+                    @Override public void onProviderDisabled(String s) { }
+                }, android.os.Looper.getMainLooper());
+                fetchSaved(c, done);
                 return;
             }
         } catch (RuntimeException e) { android.util.Log.w("tvhome", "location", e); } // no permission or location off
@@ -224,6 +234,13 @@ final class Weather {
             if (!n.isEmpty()) return n;
         } catch (Exception ignored) { }
         return prefs(c).getString("w_city", "");
+    }
+
+    /** "Городской округ «город Иркутск»" (some geocoders' official names) → "Иркутск". */
+    static String tidyCity(String n) {
+        java.util.regex.Matcher m = java.util.regex.Pattern.compile("«([^»]+)»").matcher(n);
+        if (m.find()) n = m.group(1);
+        return n.replaceFirst("(?iu)^(городской округ|муниципальное образование|город|г\\.)\\s*", "").trim();
     }
 
     private static String httpGet(String url) throws java.io.IOException {

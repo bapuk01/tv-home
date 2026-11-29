@@ -16,11 +16,11 @@ New-Item -ItemType Directory "$B\gen", "$B\classes", "$B\dex" | Out-Null
 Run "$BT\aapt2.exe" compile --dir res -o "$B\res.zip"
 # Без -A: aapt2 на Windows пишет пути ассетов с "\", Android их не находит. Ассеты добавляются ниже.
 Run "$BT\aapt2.exe" link -o "$B\base.apk" -I $JAR --manifest AndroidManifest.xml --java "$B\gen" `
-    --min-sdk-version 30 --target-sdk-version 30 "$B\res.zip"
+    --min-sdk-version 28 --target-sdk-version 30 "$B\res.zip"
 $srcs = Get-ChildItem src, "$B\gen" -Recurse -Filter *.java | ForEach-Object FullName
 Run javac -nowarn "-Xlint:-options" -encoding UTF-8 --release 11 -classpath $JAR -d "$B\classes" @srcs
 $classes = Get-ChildItem "$B\classes" -Recurse -Filter *.class | ForEach-Object FullName
-Run "$BT\d8.bat" --min-api 30 --lib $JAR --output "$B\dex" @classes
+Run "$BT\d8.bat" --min-api 28 --lib $JAR --output "$B\dex" @classes
 
 Copy-Item "$B\base.apk" "$B\unsigned.apk"
 Add-Type -AssemblyName System.IO.Compression.FileSystem

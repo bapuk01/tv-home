@@ -16,3 +16,15 @@ Photos from Wikimedia Commons Featured Pictures, used under their free licences.
 - `12.jpg` Breathtaking beauty of Dzukou Valley in Manipur-Nagaland border (edit): Original:  Samudra Bikash Hazarika
 
 Deri, CC BY-SA 4.0. https://commons.wikimedia.org/wiki/File%3ABreathtaking_beauty_of_Dzukou_Valley_in_Manipur-Nagaland_border_%28edit%29.jpg
+- `13.jpg` Gentau Pic du Midi Ossau: Myrabella, CC BY-SA 3.0. https://commons.wikimedia.org/wiki/File:Gentau_Pic_du_Midi_Ossau.jpg
+- `14.jpg` Watzmann (Stanggaß): Jörg Braukmann, CC BY-SA 4.0. https://commons.wikimedia.org/wiki/File:Watzmann_(Stangga%C3%9F).jpg
+- `15.jpg` Vista desde Julio Andrade, Provincia de Carchi, Ecuador, 2015-07-21, DD 41: Diego Delso, CC BY-SA 4.0. https://commons.wikimedia.org/wiki/File:Vista_desde_Julio_Andrade,_Provincia_de_Carchi,_Ecuador,_2015-07-21,_DD_41.JPG
+- `16.jpg` Albeck Seebachern Fahrweg zum Weissen Kreuz 22112017 2052: Johann Jaritz, CC BY-SA 4.0. https://commons.wikimedia.org/wiki/File:Albeck_Seebachern_Fahrweg_zum_Weissen_Kreuz_22112017_2052.jpg
+- `17.jpg` Lac du Salagou - October 2020: Christian Ferrer, CC BY 4.0. https://commons.wikimedia.org/wiki/File:Lac_du_Salagou_-_October_2020.jpg
+- `18.jpg` Lake Tekapo 01: Krzysztof Golik, CC BY-SA 4.0. https://commons.wikimedia.org/wiki/File:Lake_Tekapo_01.jpg
+- `19.jpg` Lake Mary Mammoth September 2016: King of Hearts, CC BY-SA 4.0. https://commons.wikimedia.org/wiki/File:Lake_Mary_Mammoth_September_2016.jpg
+- `20.jpg` Vaade Meenikunno rabale Liipsaare vaatetornist: Külli Kolina, CC BY-SA 4.0. https://commons.wikimedia.org/wiki/File:Vaade_Meenikunno_rabale_Liipsaare_vaatetornist.jpg
+- `21.jpg` Hochries, Alpes del Chiemgau, Alemania, 2024-10-19, DD 34-36 HDR: Diego Delso, CC BY-SA 4.0. https://commons.wikimedia.org/wiki/File:Hochries,_Alpes_del_Chiemgau,_Alemania,_2024-10-19,_DD_34-36_HDR.jpg
+- `22.jpg` Birks of Aberfeldy (55085667062): Eric Kilby from Somerville, MA, USA, CC BY-SA 4.0. https://commons.wikimedia.org/wiki/File:Birks_of_Aberfeldy_(55085667062).jpg
+- `23.jpg` Sunset on the Aresquiers beach: Christian Ferrer, CC BY 4.0. https://commons.wikimedia.org/wiki/File:Sunset_on_the_Aresquiers_beach.jpg
+- `24.jpg` Forest road Slavne 2017 BW G9: George Chernilevsky, Public domain. https://commons.wikimedia.org/wiki/File:Forest_road_Slavne_2017_BW_G9.jpg
